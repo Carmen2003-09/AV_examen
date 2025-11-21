@@ -29,7 +29,7 @@ const manager = new THREE.LoadingManager(
 let camera, scene, renderer, stats, object, loader, controls;
 let mixer;
 let sceneContainer;
-let modelEyeHeight = 1.6; // Altura de los ojos en metros (altura por defecto)
+let modelEyeHeight = 1.40; // Altura de los ojos en metros (persona de 1.50m - altura de ojos aprox 1.40m)
 let modelFloorHeight = 0; // Altura del piso del modelo
 
 const clock = new THREE.Clock();
@@ -124,7 +124,7 @@ function init() {
     let savedSceneContainerY = 0;
     
     // Deshabilitar controles cuando esté en VR y ajustar altura de la cámara
-    renderer.xr.addEventListener('sessionstart', () => {
+    renderer.xr.addEventListener('sessionstart', async () => {
         // Guardar la posición actual de la cámara y controles antes de entrar a VR
         savedCameraPosition.copy(camera.position);
         savedControlsTarget.copy(controls.target);
@@ -133,19 +133,48 @@ function init() {
         // Deshabilitar controles de órbita en VR
         controls.enabled = false;
         
-        // Ajustar la altura de la cámara en VR para que esté a la altura de los ojos
-        // En VR, la cámara comienza en Y=0 (suelo físico del usuario)
-        // Necesitamos mover la escena hacia abajo para que cuando la cámara esté en Y=0,
-        // vea el modelo a la altura de los ojos (1.6m desde el piso del modelo)
+        // Configurar el reference space para VR con offset de altura
+        // La altura de los ojos de una persona de 1.50m es 1.40 metros desde el piso
+        // Esta medida es relativa al tamaño del escenario/modelo
+        const eyeHeight = modelEyeHeight; // 1.40 metros (altura de ojos de persona de 1.50m)
         
-        // La altura de los ojos es 1.6 metros desde el piso del modelo
-        const eyeHeight = 1.6;
-        
-        // Mover el contenedor de la escena hacia abajo
-        // Esto hace que cuando la cámara VR esté en Y=0, vea el modelo a la altura de los ojos
+        // Mover la escena hacia abajo para que cuando la cámara VR esté en Y=0,
+        // vea el modelo a la altura de los ojos
         sceneContainer.position.y = -eyeHeight;
         
-        console.log('VR iniciado - Altura de ojos configurada a 1.6m desde el piso del modelo');
+        try {
+            // Intentar usar 'local-floor' primero, que coloca el origen en el piso detectado
+            const baseReferenceSpace = await renderer.xr.getSession().requestReferenceSpace('local-floor');
+            
+            // Crear un offset adicional para elevar la cámara a la altura de los ojos
+            // El offset mueve la cámara hacia arriba (eje Y positivo)
+            const offsetTransform = new XRRigidTransform(
+                { x: 0, y: eyeHeight, z: 0 },
+                { x: 0, y: 0, z: 0, w: 1 }
+            );
+            
+            // Aplicar el offset al reference space
+            const offsetReferenceSpace = baseReferenceSpace.getOffsetReferenceSpace(offsetTransform);
+            renderer.xr.setReferenceSpace(offsetReferenceSpace);
+            
+            console.log('Reference space configurado: local-floor con offset de altura de', eyeHeight, 'm');
+            console.log('SceneContainer también ajustado a Y:', sceneContainer.position.y);
+        } catch (error) {
+            // Si 'local-floor' no está disponible, usar 'local'
+            console.warn('local-floor no disponible, usando local:', error);
+            try {
+                const referenceSpace = await renderer.xr.getSession().requestReferenceSpace('local');
+                renderer.xr.setReferenceSpace(referenceSpace);
+                
+                // La escena ya está movida hacia abajo, esto debería funcionar
+                console.log('Usando local - SceneContainer Y ajustado a:', sceneContainer.position.y);
+            } catch (e) {
+                console.error('Error al configurar reference space:', e);
+                // La escena ya está ajustada, debería funcionar de todas formas
+            }
+        }
+        
+        console.log('VR iniciado - Vista configurada a altura de ojos (', eyeHeight, 'm) desde el piso del modelo');
     });
     
     renderer.xr.addEventListener('sessionend', () => {
@@ -414,11 +443,12 @@ function loadAsset(asset, textureLoader) {
         const newCenter = box.getCenter(new THREE.Vector3());
         const newSize = box.getSize(new THREE.Vector3());
         
-        // La altura de los ojos es fija: 1.6 metros desde el piso del modelo
-        // Esto es estándar para la altura promedio de los ojos de una persona
-        modelEyeHeight = 1.6;
+        // La altura de los ojos es fija: 1.40 metros desde el piso del modelo
+        // Esto corresponde a la altura de los ojos de una persona de 1.50m
+        // La medida es relativa al tamaño del escenario/modelo
+        modelEyeHeight = 1.40;
         
-        console.log('Modelo cargado - Piso en Y=0, altura de ojos configurada a 1.6m');
+        console.log('Modelo cargado - Piso en Y=0, altura de ojos configurada a 1.40m (persona de 1.50m)');
         
         // Ajustar cámara para visualizar la casa desde una vista externa elevada
         // Vista desde arriba y afuera, mirando hacia abajo al interior
